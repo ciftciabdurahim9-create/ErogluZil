@@ -1,26 +1,22 @@
 
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-import json
-import shutil
-import os
 
-try:
-    import pygame
-    pygame.mixer.init()
-    AUDIO_AVAILABLE = True
-except Exception:
-    pygame = None
-    AUDIO_AVAILABLE = False
+from services import (
+    load_settings,
+    save_settings,
+    copy_music,
+    delete_music,
+    AudioEngine,
+    MUSIC_DIR
+)
+
+from background import BackgroundManager
+
 
 SCHOOL = "EROĞLU NURİ İMAM HATİP LİSESİ"
-
-BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
-MUSIC_DIR = BASE_DIR / "music"
-SETTINGS_FILE = DATA_DIR / "settings.json"
 
 BG = "#102D48"
 PANEL = "#173B59"
@@ -28,90 +24,6 @@ TURQUOISE = "#087E91"
 LIGHT = "#50C7CF"
 WHITE = "#FFFFFF"
 MUTED = "#AFC5D5"
-
-
-def default_settings():
-    bells = []
-
-    for lesson in range(1, 11):
-        for bell_type, label in [
-            ("student", "Öğrenci Giriş"),
-            ("teacher", "Öğretmen Giriş"),
-            ("end", "Ders Bitiş")
-        ]:
-            bells.append({
-                "id": f"{lesson}_{bell_type}",
-                "lesson": lesson,
-                "type": bell_type,
-                "name": f"{lesson}. Ders - {label}",
-                "time": "08:30",
-                "enabled": False,
-                "music": ""
-            })
-
-    return {
-        "school_name": SCHOOL,
-        "system_enabled": False,
-        "volume": 80,
-        "autostart": False,
-        "bells": bells,
-        "special_events": {
-            "istiklal_marsi": {
-                "enabled": False,
-                "time": "08:30",
-                "music": ""
-            }
-        }
-    }
-
-
-def load_settings():
-    DATA_DIR.mkdir(exist_ok=True)
-    MUSIC_DIR.mkdir(exist_ok=True)
-
-    if not SETTINGS_FILE.exists():
-        settings = default_settings()
-        save_settings(settings)
-        return settings
-
-    try:
-        with open(SETTINGS_FILE, "r", encoding="utf-8") as file:
-            saved = json.load(file)
-
-        defaults = default_settings()
-        saved_bells = {
-            item.get("id"): item
-            for item in saved.get("bells", [])
-        }
-
-        for bell in defaults["bells"]:
-            old = saved_bells.get(bell["id"], {})
-            bell.update(old)
-
-        defaults.update({
-            key: value
-            for key, value in saved.items()
-            if key != "bells"
-        })
-
-        return defaults
-
-    except Exception:
-        messagebox.showwarning(
-            "Ayarlar",
-            "Ayar dosyası okunamadı. Varsayılan ayarlar yüklendi."
-        )
-        return default_settings()
-
-
-def save_settings(settings):
-    DATA_DIR.mkdir(exist_ok=True)
-    temp_file = SETTINGS_FILE.with_suffix(".tmp")
-
-    with open(temp_file, "w", encoding="utf-8") as file:
-        json.dump(settings, file, ensure_ascii=False, indent=4)
-
-    os.replace(temp_file, SETTINGS_FILE)
 
 
 class ErogluZil:
@@ -124,16 +36,24 @@ class ErogluZil:
         self.root.configure(bg=BG)
 
         self.settings = load_settings()
+        self.audio = AudioEngine()
         self.last_played = set()
+        self.current_channel = None
+        self.exiting = False
+
+        self.background = BackgroundManager(
+            self.root,
+            self.shutdown
+        )
 
         self.style = ttk.Style()
         self.style.theme_use("clam")
         self.style.configure(
             "Treeview",
-            background="#FFFFFF",
+            background=WHITE,
             foreground=BG,
             rowheight=35,
-            fieldbackground="#FFFFFF",
+            fieldbackground=WHITE,
             font=("Segoe UI", 9)
         )
         self.style.configure(
@@ -148,9 +68,20 @@ class ErogluZil:
         self.build_table()
         self.build_bottom()
 
+        self.update_status()
         self.update_clock()
+
+        self.root.protocol(
+            "WM_DELETE_WINDOW",
+            self.background.on_window_close
+        )
+
+        self.background.start()
         self.root.after(500, self.scheduler)
-        self.root.protocol("WM_DELETE_WINDOW", self.close)
+
+    # ------------------------------------------
+    # ÜST ALAN
+    # ------------------------------------------
 
     def build_header(self):
         header = tk.Frame(self.root, bg=BG)
@@ -166,11 +97,15 @@ class ErogluZil:
 
         tk.Label(
             header,
-            text=SCHOOL + "  |  OKUL ZİL YÖNETİM SİSTEMİ",
+            text=SCHOOL + " | OKUL ZİL YÖNETİM SİSTEMİ",
             bg=BG,
             fg=LIGHT,
             font=("Segoe UI", 10, "bold")
         ).pack(anchor="w")
+
+    # ------------------------------------------
+    # GÖSTERGE PANELİ
+    # ------------------------------------------
 
     def build_dashboard(self):
         panel = tk.Frame(self.root, bg=PANEL)
@@ -196,8 +131,17 @@ class ErogluZil:
         )
         self.clock.pack(anchor="w")
 
+        self.next_bell_label = tk.Label(
+            left,
+            text="Sonraki zil: Hesaplanıyor...",
+            bg=PANEL,
+            fg=LIGHT,
+            font=("Segoe UI", 10, "bold")
+        )
+        self.next_bell_label.pack(anchor="w", pady=(5, 0))
+
         right = tk.Frame(panel, bg=PANEL)
-        right.pack(side="right", padx=20, pady=20)
+        right.pack(side="right", padx=20, pady=15)
 
         self.status = tk.Label(
             right,
@@ -218,13 +162,52 @@ class ErogluZil:
             relief="flat",
             font=("Segoe UI", 10, "bold"),
             padx=20,
-            pady=10
+            pady=8
         )
         self.system_button.pack()
 
+        volume_frame = tk.Frame(right, bg=PANEL)
+        volume_frame.pack(pady=(10, 0))
+
+        tk.Label(
+            volume_frame,
+            text="SES",
+            bg=PANEL,
+            fg=WHITE,
+            font=("Segoe UI", 9, "bold")
+        ).pack(side="left", padx=5)
+
+        self.volume_var = tk.IntVar(
+            value=int(self.settings.get("volume", 80))
+        )
+
+        self.volume_scale = tk.Scale(
+            volume_frame,
+            from_=0,
+            to=100,
+            orient="horizontal",
+            variable=self.volume_var,
+            command=self.change_volume,
+            bg=PANEL,
+            fg=WHITE,
+            troughcolor=BG,
+            highlightthickness=0,
+            length=130
+        )
+        self.volume_scale.pack(side="left")
+
+    # ------------------------------------------
+    # ZİL TABLOSU
+    # ------------------------------------------
+
     def build_table(self):
         container = tk.Frame(self.root, bg=BG)
-        container.pack(fill="both", expand=True, padx=25, pady=10)
+        container.pack(
+            fill="both",
+            expand=True,
+            padx=25,
+            pady=10
+        )
 
         title_row = tk.Frame(container, bg=BG)
         title_row.pack(fill="x", pady=(0, 10))
@@ -246,8 +229,12 @@ class ErogluZil:
         ).pack(side="right")
 
         columns = (
-            "lesson", "name", "type",
-            "time", "enabled", "music"
+            "lesson",
+            "name",
+            "type",
+            "time",
+            "enabled",
+            "music"
         )
 
         self.table = ttk.Treeview(
@@ -287,9 +274,17 @@ class ErogluZil:
             orient="vertical",
             command=self.table.yview
         )
-        self.table.configure(yscrollcommand=scrollbar.set)
 
-        self.table.pack(side="left", fill="both", expand=True)
+        self.table.configure(
+            yscrollcommand=scrollbar.set
+        )
+
+        self.table.pack(
+            side="left",
+            fill="both",
+            expand=True
+        )
+
         scrollbar.pack(side="right", fill="y")
 
         self.refresh_table()
@@ -298,6 +293,13 @@ class ErogluZil:
             "<Double-1>",
             lambda event: self.edit_selected()
         )
+
+    def type_name(self, bell_type):
+        return {
+            "student": "Öğrenci Giriş",
+            "teacher": "Öğretmen Giriş",
+            "end": "Ders Bitiş"
+        }.get(bell_type, bell_type)
 
     def refresh_table(self):
         for item in self.table.get_children():
@@ -324,12 +326,9 @@ class ErogluZil:
                 )
             )
 
-    def type_name(self, bell_type):
-        return {
-            "student": "Öğrenci Giriş",
-            "teacher": "Öğretmen Giriş",
-            "end": "Ders Bitiş"
-        }.get(bell_type, bell_type)
+    # ------------------------------------------
+    # ALT BUTONLAR
+    # ------------------------------------------
 
     def build_bottom(self):
         bottom = tk.Frame(self.root, bg=BG)
@@ -338,6 +337,7 @@ class ErogluZil:
         buttons = [
             ("ZİLİ DÜZENLE", self.edit_selected),
             ("MANUEL ZİL ÇAL", self.manual_play),
+            ("TÜM SESLERİ DURDUR", self.stop_audio),
             ("MÜZİK KÜTÜPHANESİ", self.music_library),
             ("İSTİKLAL MARŞI", self.special_event),
             ("AYARLARI KAYDET", self.save_all)
@@ -352,28 +352,145 @@ class ErogluZil:
                 fg=WHITE,
                 activebackground=LIGHT,
                 relief="flat",
-                font=("Segoe UI", 9, "bold"),
-                padx=12,
+                font=("Segoe UI", 8, "bold"),
+                padx=9,
                 pady=11
-            ).pack(side="left", padx=4)
+            ).pack(side="left", padx=3)
+
+    # ------------------------------------------
+    # SAAT VE DURUM
+    # ------------------------------------------
 
     def update_clock(self):
+        if self.exiting:
+            return
+
         now = datetime.now()
         self.clock.config(text=now.strftime("%H:%M:%S"))
-        self.root.after(1000, self.update_clock)
+        self.update_next_bell()
 
-    def toggle_system(self):
-        self.settings["system_enabled"] = not self.settings["system_enabled"]
-        self.update_status()
-        self.save_all()
+        self.root.after(1000, self.update_clock)
 
     def update_status(self):
         if self.settings["system_enabled"]:
-            self.status.config(text="SİSTEM AKTİF", fg=LIGHT)
-            self.system_button.config(text="SİSTEMİ DURDUR")
+            self.status.config(
+                text="SİSTEM AKTİF",
+                fg=LIGHT
+            )
+            self.system_button.config(
+                text="SİSTEMİ DURDUR"
+            )
         else:
-            self.status.config(text="SİSTEM KAPALI", fg="#FF7777")
-            self.system_button.config(text="SİSTEMİ BAŞLAT")
+            self.status.config(
+                text="SİSTEM KAPALI",
+                fg="#FF7777"
+            )
+            self.system_button.config(
+                text="SİSTEMİ BAŞLAT"
+            )
+
+    def toggle_system(self):
+        self.settings["system_enabled"] = (
+            not self.settings["system_enabled"]
+        )
+
+        self.save_all()
+
+    def change_volume(self, value):
+        volume = int(float(value))
+        self.settings["volume"] = volume
+        self.audio.set_volume(volume)
+        save_settings(self.settings)
+
+    # ------------------------------------------
+    # SONRAKİ ZİL GERİ SAYIMI
+    # ------------------------------------------
+
+    def update_next_bell(self):
+        now = datetime.now()
+        upcoming = []
+
+        if self.settings["system_enabled"]:
+            for bell in self.settings["bells"]:
+                if not bell.get("enabled"):
+                    continue
+
+                try:
+                    hour, minute = map(
+                        int,
+                        bell["time"].split(":")
+                    )
+
+                    target = now.replace(
+                        hour=hour,
+                        minute=minute,
+                        second=0,
+                        microsecond=0
+                    )
+
+                    if target <= now:
+                        target += timedelta(days=1)
+
+                    upcoming.append((target, bell["name"]))
+
+                except (ValueError, TypeError):
+                    continue
+
+            event = self.settings["special_events"]["istiklal_marsi"]
+
+            if event.get("enabled"):
+                try:
+                    hour, minute = map(
+                        int,
+                        event["time"].split(":")
+                    )
+
+                    target = now.replace(
+                        hour=hour,
+                        minute=minute,
+                        second=0,
+                        microsecond=0
+                    )
+
+                    if target <= now:
+                        target += timedelta(days=1)
+
+                    upcoming.append(
+                        (target, "İstiklal Marşı")
+                    )
+
+                except (ValueError, TypeError):
+                    pass
+
+        if not upcoming:
+            self.next_bell_label.config(
+                text="Sonraki zil: Planlanmadı"
+            )
+            return
+
+        target, name = min(
+            upcoming,
+            key=lambda item: item[0]
+        )
+
+        remaining = target - now
+        seconds = max(0, int(remaining.total_seconds()))
+
+        hours = seconds // 3600
+        minutes = (seconds % 3600) // 60
+        secs = seconds % 60
+
+        self.next_bell_label.config(
+            text=(
+                f"Sonraki: {name} | "
+                f"{target.strftime('%H:%M')} | "
+                f"{hours:02}:{minutes:02}:{secs:02}"
+            )
+        )
+
+    # ------------------------------------------
+    # ZİL SEÇİMİ VE DÜZENLEME
+    # ------------------------------------------
 
     def selected_bell(self):
         selection = self.table.selection()
@@ -392,9 +509,10 @@ class ErogluZil:
                 return bell
 
         return None
-    
+
     def edit_selected(self):
         bell = self.selected_bell()
+
         if bell is None:
             return
 
@@ -470,13 +588,15 @@ class ErogluZil:
             path = filedialog.askopenfilename(
                 title="Zil müziği seç",
                 filetypes=[
-                    ("Ses dosyaları", "*.mp3 *.wav *.ogg"),
-                    ("Tüm dosyalar", "*.*")
+                    ("Ses dosyaları", "*.mp3 *.wav *.ogg")
                 ]
             )
 
             if path:
-                music_var.set(self.copy_music(path))
+                try:
+                    music_var.set(copy_music(path))
+                except Exception as error:
+                    messagebox.showerror("Müzik hatası", str(error))
 
         tk.Button(
             music_frame,
@@ -507,13 +627,21 @@ class ErogluZil:
                 )
                 return
 
+            music = music_var.get().strip()
+
+            if music and not Path(music).is_file():
+                messagebox.showerror(
+                    "Müzik bulunamadı",
+                    "Seçilen müzik dosyası bulunamadı."
+                )
+                return
+
             bell["name"] = name
             bell["time"] = bell_time
             bell["enabled"] = enabled_var.get()
-            bell["music"] = music_var.get()
+            bell["music"] = music
 
             self.save_all()
-            self.refresh_table()
             window.destroy()
 
         tk.Button(
@@ -527,28 +655,60 @@ class ErogluZil:
             padx=30,
             pady=10
         ).pack(pady=20)
+    
+    # ------------------------------------------
+    # MÜZİK ÇALMA SİSTEMİ
+    # ------------------------------------------
 
-    def copy_music(self, source):
-        MUSIC_DIR.mkdir(exist_ok=True)
+    def play_file(self, path):
+        if not self.audio.available:
+            messagebox.showerror(
+                "Ses sistemi",
+                "Ses sistemi başlatılamadı. Ses dosyası çalınamıyor."
+            )
+            return
 
-        source_path = Path(source)
-        destination = MUSIC_DIR / source_path.name
-
-        if destination.exists():
-            destination = MUSIC_DIR / (
-                source_path.stem + "_" +
-                datetime.now().strftime("%H%M%S") +
-                source_path.suffix
+        try:
+            self.current_channel = self.audio.play(
+                path,
+                self.settings.get("volume", 80)
             )
 
-        shutil.copy2(source_path, destination)
-        return str(destination)
+        except Exception as error:
+            messagebox.showerror(
+                "Ses hatası",
+                str(error)
+            )
+
+    def manual_play(self):
+        bell = self.selected_bell()
+
+        if bell is None:
+            return
+
+        if not bell.get("music"):
+            messagebox.showwarning(
+                "Müzik yok",
+                "Önce bu zile müzik seç."
+            )
+            return
+
+        self.play_file(bell["music"])
+
+    def stop_audio(self):
+        self.audio.stop_all()
+        self.current_channel = None
+
+    # ------------------------------------------
+    # MÜZİK KÜTÜPHANESİ
+    # ------------------------------------------
 
     def music_library(self):
         window = tk.Toplevel(self.root)
         window.title("Müzik Kütüphanesi")
         window.geometry("550x450")
         window.configure(bg=BG)
+        window.transient(self.root)
 
         tk.Label(
             window,
@@ -565,50 +725,92 @@ class ErogluZil:
             font=("Segoe UI", 10),
             height=12
         )
-        listing.pack(fill="both", expand=True, padx=20, pady=10)
+        listing.pack(
+            fill="both",
+            expand=True,
+            padx=20,
+            pady=10
+        )
 
         def refresh():
             listing.delete(0, "end")
+
+            MUSIC_DIR.mkdir(parents=True, exist_ok=True)
+
             for path in sorted(MUSIC_DIR.iterdir()):
-                if path.is_file():
+                if path.is_file() and path.suffix.lower() in {
+                    ".mp3", ".wav", ".ogg"
+                }:
                     listing.insert("end", path.name)
 
         def add_music():
             path = filedialog.askopenfilename(
+                title="Müzik ekle",
                 filetypes=[
-                    ("Ses dosyaları", "*.mp3 *.wav *.ogg"),
-                    ("Tüm dosyalar", "*.*")
+                    ("Ses dosyaları", "*.mp3 *.wav *.ogg")
                 ]
             )
+
             if path:
-                self.copy_music(path)
-                refresh()
+                try:
+                    copy_music(path)
+                    refresh()
+                except Exception as error:
+                    messagebox.showerror(
+                        "Müzik ekleme hatası",
+                        str(error)
+                    )
 
         def play_music():
             selection = listing.curselection()
+
             if not selection:
+                messagebox.showwarning(
+                    "Seçim",
+                    "Önce bir müzik seç."
+                )
                 return
 
             path = MUSIC_DIR / listing.get(selection[0])
             self.play_file(str(path))
 
-        def delete_music():
+        def remove_music():
             selection = listing.curselection()
+
             if not selection:
+                messagebox.showwarning(
+                    "Seçim",
+                    "Önce silmek istediğin müziği seç."
+                )
                 return
 
             name = listing.get(selection[0])
-            path = MUSIC_DIR / name
 
-            if messagebox.askyesno(
-                "Sil",
+            answer = messagebox.askyesno(
+                "Müziği sil",
                 f"{name} dosyası silinsin mi?"
-            ):
-                try:
-                    path.unlink()
+            )
+
+            if not answer:
+                return
+
+            try:
+                self.stop_audio()
+
+                if delete_music(name, self.settings):
+                    self.save_all()
                     refresh()
-                except OSError as error:
-                    messagebox.showerror("Hata", str(error))
+                else:
+                    messagebox.showwarning(
+                        "Bulunamadı",
+                        "Müzik dosyası bulunamadı."
+                    )
+
+            except Exception as error:
+                messagebox.showerror(
+                    "Silme hatası",
+                    str(error)
+                )
 
         buttons = tk.Frame(window, bg=BG)
         buttons.pack(pady=10)
@@ -616,7 +818,7 @@ class ErogluZil:
         for label, command in [
             ("MÜZİK EKLE", add_music),
             ("DİNLE", play_music),
-            ("SİL", delete_music)
+            ("SİL", remove_music)
         ]:
             tk.Button(
                 buttons,
@@ -631,50 +833,16 @@ class ErogluZil:
 
         refresh()
 
-    def play_file(self, path):
-        if not AUDIO_AVAILABLE:
-            messagebox.showerror(
-                "Ses sistemi",
-                "Ses kütüphanesi başlatılamadı."
-            )
-            return
-
-        if not Path(path).exists():
-            messagebox.showerror(
-                "Müzik bulunamadı",
-                "Seçilen ses dosyası bulunamadı."
-            )
-            return
-
-        try:
-            pygame.mixer.music.load(path)
-            pygame.mixer.music.set_volume(
-                self.settings.get("volume", 80) / 100
-            )
-            pygame.mixer.music.play()
-        except Exception as error:
-            messagebox.showerror("Ses hatası", str(error))
-
-    def manual_play(self):
-        bell = self.selected_bell()
-        if bell is None:
-            return
-
-        if not bell.get("music"):
-            messagebox.showwarning(
-                "Müzik yok",
-                "Önce bu zile müzik seç."
-            )
-            return
-
-        self.play_file(bell["music"])
+    # ------------------------------------------
+    # İSTİKLAL MARŞI
+    # ------------------------------------------
 
     def special_event(self):
         event = self.settings["special_events"]["istiklal_marsi"]
 
         window = tk.Toplevel(self.root)
         window.title("İstiklal Marşı Ayarları")
-        window.geometry("430x320")
+        window.geometry("430x340")
         window.configure(bg=BG)
         window.transient(self.root)
         window.grab_set()
@@ -712,15 +880,30 @@ class ErogluZil:
             textvariable=time_var
         ).pack(pady=5)
 
+        tk.Label(
+            window,
+            textvariable=music_var,
+            bg=BG,
+            fg=WHITE,
+            wraplength=350
+        ).pack(pady=5)
+
         def choose():
             path = filedialog.askopenfilename(
+                title="İstiklal Marşı ses dosyası",
                 filetypes=[
-                    ("Ses dosyaları", "*.mp3 *.wav *.ogg"),
-                    ("Tüm dosyalar", "*.*")
+                    ("Ses dosyaları", "*.mp3 *.wav *.ogg")
                 ]
             )
+
             if path:
-                music_var.set(self.copy_music(path))
+                try:
+                    music_var.set(copy_music(path))
+                except Exception as error:
+                    messagebox.showerror(
+                        "Müzik hatası",
+                        str(error)
+                    )
 
         tk.Button(
             window,
@@ -732,7 +915,10 @@ class ErogluZil:
 
         def save_event():
             try:
-                datetime.strptime(time_var.get(), "%H:%M")
+                datetime.strptime(
+                    time_var.get().strip(),
+                    "%H:%M"
+                )
             except ValueError:
                 messagebox.showerror(
                     "Hatalı saat",
@@ -740,9 +926,18 @@ class ErogluZil:
                 )
                 return
 
+            music = music_var.get().strip()
+
+            if music and not Path(music).is_file():
+                messagebox.showerror(
+                    "Müzik bulunamadı",
+                    "Seçilen ses dosyası bulunamadı."
+                )
+                return
+
             event["enabled"] = enabled.get()
-            event["time"] = time_var.get()
-            event["music"] = music_var.get()
+            event["time"] = time_var.get().strip()
+            event["music"] = music
 
             self.save_all()
             window.destroy()
@@ -755,31 +950,42 @@ class ErogluZil:
             fg=WHITE
         ).pack(pady=10)
 
+    # ------------------------------------------
+    # OTOMATİK ZİL ZAMANLAYICISI
+    # ------------------------------------------
+
     def scheduler(self):
+        if self.exiting:
+            return
+
         now = datetime.now()
         date_key = now.strftime("%Y-%m-%d")
         time_key = now.strftime("%H:%M")
 
         if self.settings["system_enabled"]:
+
             for bell in self.settings["bells"]:
-                key = date_key + "_" + bell["id"] + "_" + time_key
+
+                key = date_key + "_" + bell["id"]
 
                 if (
-                    bell["enabled"]
-                    and bell["time"] == time_key
+                    bell.get("enabled")
+                    and bell.get("time") == time_key
                     and key not in self.last_played
                 ):
+                    # Aynı zil aynı gün yalnızca bir kez tetiklenir.
                     self.last_played.add(key)
 
                     if bell.get("music"):
                         self.play_file(bell["music"])
 
             event = self.settings["special_events"]["istiklal_marsi"]
-            event_key = date_key + "_istiklal_" + time_key
+
+            event_key = date_key + "_istiklal_marsi"
 
             if (
-                event["enabled"]
-                and event["time"] == time_key
+                event.get("enabled")
+                and event.get("time") == time_key
                 and event_key not in self.last_played
             ):
                 self.last_played.add(event_key)
@@ -787,38 +993,50 @@ class ErogluZil:
                 if event.get("music"):
                     self.play_file(event["music"])
 
-        if len(self.last_played) > 100:
-            self.last_played.clear()
-
         self.root.after(500, self.scheduler)
+
+    # ------------------------------------------
+    # AYARLARI KAYDET
+    # ------------------------------------------
 
     def save_all(self):
         try:
             save_settings(self.settings)
             self.refresh_table()
             self.update_status()
+            self.update_next_bell()
+
         except Exception as error:
             messagebox.showerror(
                 "Kaydetme hatası",
                 str(error)
             )
 
-    def close(self):
-        self.save_all()
+    # ------------------------------------------
+    # PROGRAMDAN TAMAMEN ÇIKIŞ
+    # ------------------------------------------
 
-        if AUDIO_AVAILABLE:
-            try:
-                pygame.mixer.music.stop()
-                pygame.mixer.quit()
-            except Exception:
-                pass
+    def shutdown(self):
+        if self.exiting:
+            return
 
-        self.root.destroy()
+        self.exiting = True
 
+        try:
+            save_settings(self.settings)
+        except Exception:
+            pass
+
+        self.audio.shutdown()
+
+
+# ----------------------------------------------
+# PROGRAMI BAŞLAT
+# ----------------------------------------------
 
 if __name__ == "__main__":
     root = tk.Tk()
     app = ErogluZil(root)
-    app.update_status()
+
     root.mainloop()
-                
+        
