@@ -3,6 +3,9 @@ import json
 import os
 import shutil
 import uuid
+import sys
+import subprocess
+import winreg
 from pathlib import Path
 
 SCHOOL = "EROĞLU NURİ İMAM HATİP LİSESİ"
@@ -279,3 +282,56 @@ class AudioEngine:
         self.available = False
         self.sound_cache.clear()
   
+
+def set_autostart(enabled):
+    """
+    Windows açılışında programı başlatır veya
+    otomatik başlatma kaydını kaldırır.
+    """
+
+    if sys.platform != "win32":
+        raise OSError(
+            "Otomatik başlatma yalnızca Windows'ta kullanılabilir."
+        )
+
+    registry_path = (
+        r"Software\Microsoft\Windows\CurrentVersion\Run"
+    )
+
+    app_name = "ErogluZil"
+
+    if getattr(sys, "frozen", False):
+        command = subprocess.list2cmdline([
+            sys.executable
+        ])
+    else:
+        main_file = Path(__file__).resolve().parent / "main.py"
+
+        command = subprocess.list2cmdline([
+            sys.executable,
+            str(main_file)
+        ])
+
+    with winreg.OpenKey(
+        winreg.HKEY_CURRENT_USER,
+        registry_path,
+        0,
+        winreg.KEY_SET_VALUE
+    ) as key:
+
+        if enabled:
+            winreg.SetValueEx(
+                key,
+                app_name,
+                0,
+                winreg.REG_SZ,
+                command
+            )
+        else:
+            try:
+                winreg.DeleteValue(key, app_name)
+            except FileNotFoundError:
+                pass
+
+    return True
+    
