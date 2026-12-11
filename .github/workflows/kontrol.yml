@@ -1,0 +1,29 @@
+name: Eroglu Zil Kod Kontrolu
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  python-kontrol:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: Python kur
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Python kodunu kontrol et
+        run: python -m py_compile main.py
+
+      - name: JSON ayar dosyasini kontrol et
+        run: python -m json.tool data/settings.json
