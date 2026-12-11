@@ -196,7 +196,7 @@ class ErogluZil:
             length=130
         )
         self.volume_scale.pack(side="left")
-                self.autostart_var = tk.BooleanVar(
+        self.autostart_var = tk.BooleanVar(
             value=bool(self.settings.get("autostart", False))
         )
 
