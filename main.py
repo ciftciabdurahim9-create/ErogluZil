@@ -196,6 +196,22 @@ class ErogluZil:
             length=130
         )
         self.volume_scale.pack(side="left")
+                self.autostart_var = tk.BooleanVar(
+            value=bool(self.settings.get("autostart", False))
+        )
+
+        tk.Checkbutton(
+            right,
+            text="Windows açılışında başlat",
+            variable=self.autostart_var,
+            command=self.toggle_autostart,
+            bg=PANEL,
+            fg=WHITE,
+            selectcolor=BG,
+            activebackground=PANEL,
+            activeforeground=WHITE,
+            font=("Segoe UI", 9)
+        ).pack(pady=5)
 
     # ------------------------------------------
     # ZİL TABLOSU
@@ -390,12 +406,36 @@ class ErogluZil:
                 text="SİSTEMİ BAŞLAT"
             )
 
+    
     def toggle_system(self):
         self.settings["system_enabled"] = (
             not self.settings["system_enabled"]
         )
 
         self.save_all()
+
+    def toggle_autostart(self):
+        enabled = self.autostart_var.get()
+
+        try:
+            set_autostart(enabled)
+
+            self.settings["autostart"] = enabled
+            save_settings(self.settings)
+
+            messagebox.showinfo(
+                "Otomatik Başlatma",
+                "Otomatik başlatma ayarı güncellendi."
+            )
+
+        except Exception as error:
+            self.autostart_var.set(not enabled)
+
+            messagebox.showerror(
+                "Ayar hatası",
+                str(error)
+            )
+            
 
     def change_volume(self, value):
         volume = int(float(value))
