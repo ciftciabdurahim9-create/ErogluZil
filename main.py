@@ -10,7 +10,8 @@ from services import (
     copy_music,
     delete_music,
     AudioEngine,
-    MUSIC_DIR
+    MUSIC_DIR,
+    set_autostart
 )
 
 from background import BackgroundManager
