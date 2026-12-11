@@ -1,0 +1,14 @@
+{
+  "school_name": "EROĞLU NURİ İMAM HATİP LİSESİ",
+  "system_enabled": false,
+  "volume": 80,
+  "autostart": false,
+  "bells": [],
+  "special_events": {
+    "istiklal_marsi": {
+      "enabled": false,
+      "time": "08:30",
+      "music": ""
+    }
+  }
+}
