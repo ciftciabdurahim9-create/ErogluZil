@@ -1,5 +1,6 @@
 
 import threading
+import queue
 import tkinter as tk
 
 import pystray
@@ -11,22 +12,34 @@ class BackgroundManager:
     def __init__(self, root, on_exit):
         self.root = root
         self.on_exit = on_exit
+
         self.icon = None
         self.tray_thread = None
+
+        self.commands = queue.Queue()
         self.exiting = False
+        self.started = False
+
+    # --------------------------------------
+    # TEPSİ SİMGESİ
+    # --------------------------------------
 
     def create_icon_image(self):
-        image = Image.new("RGBA", (64, 64), (15, 35, 60, 255))
+        image = Image.new(
+            "RGBA",
+            (64, 64),
+            (15, 35, 60, 255)
+        )
+
         draw = ImageDraw.Draw(image)
 
-        # Turkuaz zil simgesi
         draw.ellipse(
-            (19, 13, 45, 43),
+            (19, 10, 45, 43),
             fill=(20, 184, 166, 255)
         )
 
         draw.rectangle(
-            (16, 35, 48, 43),
+            (16, 34, 48, 43),
             fill=(20, 184, 166, 255)
         )
 
@@ -37,11 +50,29 @@ class BackgroundManager:
 
         return image
 
-    def show_window(self, icon=None, item=None):
-        if self.exiting:
-            return
+    # --------------------------------------
+    # TEPSİ MENÜ KOMUTLARI
+    # --------------------------------------
 
-        self.root.after(0, self._show_window)
+    def show_window(self, icon=None, item=None):
+        if not self.exiting:
+            self.commands.put("show")
+
+    def hide_window(self):
+        if not self.exiting:
+            self.commands.put("hide")
+
+    def exit_program(self, icon=None, item=None):
+        if not self.exiting:
+            self.commands.put("exit")
+
+    # --------------------------------------
+    # PENCERE KONTROLLERİ
+    # --------------------------------------
+
+    def on_window_close(self):
+        """X tuşuna basıldığında pencereyi gizle."""
+        self.hide_window()
 
     def _show_window(self):
         if self.exiting:
@@ -50,19 +81,48 @@ class BackgroundManager:
         self.root.deiconify()
         self.root.lift()
 
-    def hide_window(self):
+    def _hide_window(self):
         if self.exiting:
             return
 
         self.root.withdraw()
 
-    def on_window_close(self):
-        """Pencere kapatma tuşuna basılınca gizle."""
-        self.hide_window()
+    # --------------------------------------
+    # KOMUT KUYRUĞU
+    # --------------------------------------
+
+    def process_commands(self):
+        if self.exiting:
+            return
+
+        try:
+            while True:
+                command = self.commands.get_nowait()
+
+                if command == "show":
+                    self._show_window()
+
+                elif command == "hide":
+                    self._hide_window()
+
+                elif command == "exit":
+                    self._finish_exit()
+                    return
+
+        except queue.Empty:
+            pass
+
+        self.root.after(100, self.process_commands)
+
+    # --------------------------------------
+    # SİSTEM TEPSİSİNİ BAŞLAT
+    # --------------------------------------
 
     def start(self):
-        if self.icon is not None:
+        if self.started:
             return
+
+        self.started = True
 
         menu = pystray.Menu(
             pystray.MenuItem(
@@ -70,6 +130,11 @@ class BackgroundManager:
                 self.show_window,
                 default=True
             ),
+            pystray.MenuItem(
+                "Pencereyi Gizle",
+                self.hide_window
+            ),
+            pystray.Menu.SEPARATOR,
             pystray.MenuItem(
                 "Programdan Çık",
                 self.exit_program
@@ -90,20 +155,25 @@ class BackgroundManager:
 
         self.tray_thread.start()
 
-    def exit_program(self, icon=None, item=None):
+        self.root.after(100, self.process_commands)
+
+    # --------------------------------------
+    # TAMAMEN KAPAT
+    # --------------------------------------
+
+    def _finish_exit(self):
         if self.exiting:
             return
 
         self.exiting = True
 
-        if self.icon is not None:
-            self.icon.stop()
-            self.icon = None
-
-        self.root.after(0, self._finish_exit)
-
-    def _finish_exit(self):
         try:
+            if self.icon is not None:
+                self.icon.stop()
+                self.icon = None
+
             self.on_exit()
+
         finally:
             self.root.destroy()
+            
