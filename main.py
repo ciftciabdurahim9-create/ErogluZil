@@ -702,9 +702,8 @@ class ErogluZil:
             bell["time"] = bell_time
             bell["enabled"] = enabled_var.get()
             bell["music"] = music
-
-          if self.save_all()
-            window.destroy()
+            if self.save_all():
+                window.destroy()
 
         tk.Button(
             window,
@@ -1006,8 +1005,8 @@ class ErogluZil:
             event["time"] = time_var.get().strip()
             event["music"] = music
 
-           if self.save_all()
-            window.destroy()
+            if self.save_all()
+                window.destroy()
 
         tk.Button(
             window,
