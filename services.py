@@ -2,10 +2,8 @@
 import json
 import os
 import shutil
-import uuid
 import sys
-import subprocess
-import winreg
+import uuid
 from pathlib import Path
 
 SCHOOL = "EROĞLU NURİ İMAM HATİP LİSESİ"
@@ -23,23 +21,42 @@ try:
 except ImportError:
     pygame = None
 
+try:
+    import winreg
+except ImportError:
+    winreg = None
+
+
+# ------------------------------------------
+# VARSAYILAN AYARLAR
+# ------------------------------------------
 
 def default_settings():
     bells = []
 
+    bell_types = [
+        ("student", "Öğrenci Giriş"),
+        ("teacher", "Öğretmen Giriş"),
+        ("end", "Ders Bitiş")
+    ]
+
     for lesson in range(1, 11):
-        bells.append({
-            "id": str(uuid.uuid4()),
-            "name": f"{lesson}. Ders",
-            "time": "08:00",
-            "enabled": True,
-            "music": ""
-        })
+        for bell_type, name in bell_types:
+            bells.append({
+                "id": str(uuid.uuid4()),
+                "lesson": lesson,
+                "name": name,
+                "type": bell_type,
+                "time": "08:00",
+                "enabled": True,
+                "music": ""
+            })
 
     return {
         "school": SCHOOL,
         "volume": 80,
         "autostart": False,
+        "system_enabled": False,
         "bells": bells,
         "special_events": {
             "istiklal_marsi": {
@@ -51,31 +68,87 @@ def default_settings():
     }
 
 
+# ------------------------------------------
+# AYARLARI BİRLEŞTİR VE ESKİ KAYITLARI KORU
+# ------------------------------------------
+
 def merge_settings(saved):
     defaults = default_settings()
 
     if not isinstance(saved, dict):
         return defaults
 
-    for key in ("school", "volume", "autostart"):
-        if key in saved:
-            defaults[key] = saved[key]
+    defaults["school"] = str(saved.get("school", SCHOOL))
+    defaults["system_enabled"] = bool(
+        saved.get("system_enabled", False)
+    )
+    defaults["autostart"] = bool(
+        saved.get("autostart", False)
+    )
+
+    try:
+        defaults["volume"] = max(
+            0,
+            min(100, int(saved.get("volume", 80)))
+        )
+    except (ValueError, TypeError):
+        defaults["volume"] = 80
 
     saved_bells = saved.get("bells")
 
-    if isinstance(saved_bells, list):
+    if isinstance(saved_bells, list) and saved_bells:
         valid_bells = []
 
-        for bell in saved_bells:
+        default_types = [
+            ("student", "Öğrenci Giriş"),
+            ("teacher", "Öğretmen Giriş"),
+            ("end", "Ders Bitiş")
+        ]
+
+        for index, bell in enumerate(saved_bells):
             if not isinstance(bell, dict):
                 continue
 
+            default_lesson = (index // 3) + 1
+            default_type, default_name = default_types[index % 3]
+
+            try:
+                lesson = int(
+                    bell.get("lesson", default_lesson)
+                )
+            except (ValueError, TypeError):
+                lesson = default_lesson
+
+            bell_type = str(
+                bell.get("type", default_type)
+            )
+
+            name = str(
+                bell.get("name", default_name)
+            )
+
+            bell_time = str(
+                bell.get("time", "08:00")
+            )
+
+            music = str(
+                bell.get("music") or ""
+            )
+
+            try:
+                from datetime import datetime
+                datetime.strptime(bell_time, "%H:%M")
+            except ValueError:
+                bell_time = "08:00"
+
             valid_bells.append({
                 "id": str(bell.get("id") or uuid.uuid4()),
-                "name": str(bell.get("name", "Zil")),
-                "time": str(bell.get("time", "08:00")),
+                "lesson": lesson,
+                "name": name,
+                "type": bell_type,
+                "time": bell_time,
                 "enabled": bool(bell.get("enabled", True)),
-                "music": str(bell.get("music", ""))
+                "music": music
             })
 
         if valid_bells:
@@ -87,15 +160,18 @@ def merge_settings(saved):
         event = events.get("istiklal_marsi")
 
         if isinstance(event, dict):
-            defaults["special_events"]["istiklal_marsi"].update(event)
-
-    try:
-        defaults["volume"] = max(0, min(100, int(defaults["volume"])))
-    except (ValueError, TypeError):
-        defaults["volume"] = 80
+            defaults["special_events"]["istiklal_marsi"].update({
+                "enabled": bool(event.get("enabled", False)),
+                "time": str(event.get("time", "08:30")),
+                "music": str(event.get("music") or "")
+            })
 
     return defaults
 
+
+# ------------------------------------------
+# AYARLARI YÜKLE
+# ------------------------------------------
 
 def load_settings():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -107,74 +183,170 @@ def load_settings():
         return settings
 
     try:
-        with open(SETTINGS_FILE, "r", encoding="utf-8") as file:
+        with open(
+            SETTINGS_FILE,
+            "r",
+            encoding="utf-8"
+        ) as file:
             saved = json.load(file)
 
         settings = merge_settings(saved)
         save_settings(settings)
+
         return settings
 
     except (json.JSONDecodeError, OSError):
+        backup = SETTINGS_FILE.with_name(
+            "settings_corrupt_backup.json"
+        )
+
+        try:
+            shutil.copy2(SETTINGS_FILE, backup)
+        except OSError:
+            pass
+
         settings = default_settings()
         save_settings(settings)
+
         return settings
 
+
+# ------------------------------------------
+# AYARLARI GÜVENLİ KAYDET
+# ------------------------------------------
 
 def save_settings(settings):
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
     temporary_file = SETTINGS_FILE.with_suffix(".tmp")
 
-    with open(temporary_file, "w", encoding="utf-8") as file:
-        json.dump(settings, file, ensure_ascii=False, indent=4)
+    with open(
+        temporary_file,
+        "w",
+        encoding="utf-8"
+    ) as file:
+        json.dump(
+            settings,
+            file,
+            ensure_ascii=False,
+            indent=4
+        )
 
     temporary_file.replace(SETTINGS_FILE)
 
+
+# ------------------------------------------
+# MÜZİK DOSYASI EKLE
+# ------------------------------------------
 
 def copy_music(source_path):
     source = Path(source_path)
 
     if not source.is_file():
-        raise FileNotFoundError("Seçilen müzik dosyası bulunamadı.")
+        raise FileNotFoundError(
+            "Seçilen müzik dosyası bulunamadı."
+        )
 
     if source.suffix.lower() not in SUPPORTED_AUDIO:
-        raise ValueError("Desteklenmeyen ses formatı.")
+        raise ValueError(
+            "Desteklenmeyen ses formatı."
+        )
 
     MUSIC_DIR.mkdir(parents=True, exist_ok=True)
 
     destination = MUSIC_DIR / source.name
 
     if destination.exists():
-        destination = MUSIC_DIR / f"{source.stem}_{uuid.uuid4().hex[:8]}{source.suffix}"
+        destination = MUSIC_DIR / (
+            f"{source.stem}_{uuid.uuid4().hex[:8]}"
+            f"{source.suffix.lower()}"
+        )
 
     shutil.copy2(source, destination)
 
     return str(destination)
 
 
-def delete_music(path):
-    if not path:
+# ------------------------------------------
+# MÜZİK DOSYASI SİL
+# main.py ile uyumlu: delete_music(name, settings)
+# ------------------------------------------
+
+def delete_music(name, settings=None):
+    if not name:
         return False
 
-    music_path = Path(path)
+    MUSIC_DIR.mkdir(parents=True, exist_ok=True)
+
+    requested = Path(str(name))
+
+    # Yalnızca müzik klasöründeki dosyaların silinmesine izin ver.
+    if requested.is_absolute():
+        try:
+            music_path = requested.resolve()
+            music_root = MUSIC_DIR.resolve()
+
+            if music_root not in music_path.parents:
+                return False
+
+        except OSError:
+            return False
+    else:
+        if requested.name != str(name):
+            return False
+
+        music_path = (MUSIC_DIR / requested.name).resolve()
+
+    if not music_path.is_file():
+        return False
 
     try:
-        if music_path.exists() and MUSIC_DIR.resolve() in music_path.resolve().parents:
-            music_path.unlink()
-            return True
+        music_path.unlink()
     except OSError:
-        pass
+        return False
 
-    return False
+    # Silinen müziğin ayarlardaki bağlantılarını temizle.
+    if isinstance(settings, dict):
+        for bell in settings.get("bells", []):
+            if not isinstance(bell, dict):
+                continue
 
+            current_music = bell.get("music", "")
+
+            if current_music:
+                if Path(str(current_music)).name == music_path.name:
+                    bell["music"] = ""
+
+        events = settings.get("special_events", {})
+
+        if isinstance(events, dict):
+            event = events.get("istiklal_marsi")
+
+            if isinstance(event, dict):
+                current_music = event.get("music", "")
+
+                if current_music:
+                    if Path(str(current_music)).name == music_path.name:
+                        event["music"] = ""
+
+        save_settings(settings)
+
+    return True
+
+
+# ------------------------------------------
+# WINDOWS AÇILIŞINDA OTOMATİK BAŞLAT
+# ------------------------------------------
 
 def set_autostart(enabled):
-    if sys.platform != "win32":
+    if sys.platform != "win32" or winreg is None:
         return False
 
-    try:
-        key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    key_path = (
+        r"Software\Microsoft\Windows\CurrentVersion\Run"
+    )
 
+    try:
         with winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
             key_path,
@@ -183,12 +355,14 @@ def set_autostart(enabled):
         ) as key:
 
             if enabled:
-                executable = sys.executable
-
                 if getattr(sys, "frozen", False):
-                    executable = sys.executable
+                    executable = f'"{sys.executable}"'
                 else:
-                    executable = f'"{sys.executable}" "{Path(__file__).parent / "main.py"}"'
+                    main_file = Path(__file__).parent / "main.py"
+
+                    executable = (
+                        f'"{sys.executable}" "{main_file}"'
+                    )
 
                 winreg.SetValueEx(
                     key,
@@ -197,6 +371,7 @@ def set_autostart(enabled):
                     winreg.REG_SZ,
                     executable
                 )
+
             else:
                 try:
                     winreg.DeleteValue(key, "ErogluZil")
@@ -208,6 +383,10 @@ def set_autostart(enabled):
     except OSError:
         return False
 
+
+# ------------------------------------------
+# SES MOTORU
+# ------------------------------------------
 
 class AudioEngine:
 
@@ -222,63 +401,87 @@ class AudioEngine:
             pygame.mixer.init()
             pygame.mixer.set_num_channels(16)
             self.available = True
+
         except Exception:
             self.available = False
 
     def play(self, path, volume=80):
         if not self.available:
-            raise RuntimeError("Ses sistemi başlatılamadı.")
+            raise RuntimeError(
+                "Ses sistemi başlatılamadı."
+            )
 
         audio_path = Path(path)
 
         if not audio_path.is_file():
-            raise FileNotFoundError("Ses dosyası bulunamadı.")
+            raise FileNotFoundError(
+                "Ses dosyası bulunamadı."
+            )
 
-        volume = max(0, min(100, int(volume))) / 100
         extension = audio_path.suffix.lower()
 
         if extension not in SUPPORTED_AUDIO:
-            raise ValueError("Desteklenmeyen ses formatı.")
+            raise ValueError(
+                "Desteklenmeyen ses formatı."
+            )
 
+        volume = max(
+            0,
+            min(100, int(volume))
+        ) / 100
+
+        # MP3 dosyalarını müzik akışı olarak oynat.
         if extension == ".mp3":
             pygame.mixer.music.load(str(audio_path))
             pygame.mixer.music.set_volume(volume)
             pygame.mixer.music.play()
             return None
 
+        # WAV ve OGG dosyaları için kanal kullan.
         key = str(audio_path.resolve())
 
         if key not in self.sound_cache:
             self.sound_cache[key] = pygame.mixer.Sound(key)
 
         sound = self.sound_cache[key]
-        sound.set_volume(volume)
 
         channel = pygame.mixer.find_channel()
 
         if channel is None:
-            raise RuntimeError("Boş ses kanalı bulunmuyor.")
+            raise RuntimeError(
+                "Boş ses kanalı bulunmuyor."
+            )
 
-        channel.play(sound)
+        sound.set_volume(volume)
         channel.set_volume(volume)
+        channel.play(sound)
 
         return channel
 
     def stop_all(self):
-        if self.available:
-            pygame.mixer.stop()
-            pygame.mixer.music.stop()
+        if not self.available:
+            return
+
+        pygame.mixer.stop()
+        pygame.mixer.music.stop()
 
     def set_volume(self, volume):
         if not self.available:
             return
 
-        volume = max(0, min(100, int(volume))) / 100
+        volume = max(
+            0,
+            min(100, int(volume))
+        ) / 100
 
         pygame.mixer.music.set_volume(volume)
 
-        for index in range(pygame.mixer.get_num_channels()):
-            pygame.mixer.Channel(index).set_volume(volume)
+        for index in range(
+            pygame.mixer.get_num_channels()
+        ):
+            pygame.mixer.Channel(index).set_volume(
+                volume
+            )
 
     def shutdown(self):
         if self.available:
@@ -290,4 +493,4 @@ class AudioEngine:
 
         self.available = False
         self.sound_cache.clear()
-            
+        
