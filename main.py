@@ -703,7 +703,7 @@ class ErogluZil:
             bell["enabled"] = enabled_var.get()
             bell["music"] = music
 
-            self.save_all()
+          if self.save_all()
             window.destroy()
 
         tk.Button(
