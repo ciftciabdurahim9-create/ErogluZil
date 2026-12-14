@@ -1005,7 +1005,7 @@ class ErogluZil:
             event["time"] = time_var.get().strip()
             event["music"] = music
 
-            if self.save_all()
+            if self.save_all():
                 window.destroy()
 
         tk.Button(
