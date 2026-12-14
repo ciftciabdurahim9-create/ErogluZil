@@ -49,6 +49,7 @@ class ErogluZil:
 
         self.style = ttk.Style()
         self.style.theme_use("clam")
+
         self.style.configure(
             "Treeview",
             background=WHITE,
@@ -57,6 +58,7 @@ class ErogluZil:
             fieldbackground=WHITE,
             font=("Segoe UI", 9)
         )
+
         self.style.configure(
             "Treeview.Heading",
             background=TURQUOISE,
@@ -196,6 +198,7 @@ class ErogluZil:
             length=130
         )
         self.volume_scale.pack(side="left")
+
         self.autostart_var = tk.BooleanVar(
             value=bool(self.settings.get("autostart", False))
         )
@@ -219,6 +222,7 @@ class ErogluZil:
 
     def build_table(self):
         container = tk.Frame(self.root, bg=BG)
+
         container.pack(
             fill="both",
             expand=True,
@@ -279,7 +283,11 @@ class ErogluZil:
         }
 
         for col in columns:
-            self.table.heading(col, text=headings[col])
+            self.table.heading(
+                col,
+                text=headings[col]
+            )
+
             self.table.column(
                 col,
                 anchor="center",
@@ -302,7 +310,10 @@ class ErogluZil:
             expand=True
         )
 
-        scrollbar.pack(side="right", fill="y")
+        scrollbar.pack(
+            side="right",
+            fill="y"
+        )
 
         self.refresh_table()
 
@@ -349,7 +360,12 @@ class ErogluZil:
 
     def build_bottom(self):
         bottom = tk.Frame(self.root, bg=BG)
-        bottom.pack(fill="x", padx=25, pady=(5, 20))
+
+        bottom.pack(
+            fill="x",
+            padx=25,
+            pady=(5, 20)
+        )
 
         buttons = [
             ("ZİLİ DÜZENLE", self.edit_selected),
@@ -373,7 +389,7 @@ class ErogluZil:
                 padx=9,
                 pady=11
             ).pack(side="left", padx=3)
-
+        
     # ------------------------------------------
     # SAAT VE DURUM
     # ------------------------------------------
@@ -406,8 +422,12 @@ class ErogluZil:
                 text="SİSTEMİ BAŞLAT"
             )
 
-    
-            enabled = self.autostart_var.get()
+    def toggle_system(self):
+        self.settings["system_enabled"] = not self.settings["system_enabled"]
+        self.save_all()
+
+    def toggle_autostart(self):
+        enabled = self.autostart_var.get()
 
         try:
             success = set_autostart(enabled)
@@ -422,7 +442,7 @@ class ErogluZil:
 
             messagebox.showinfo(
                 "Otomatik Başlatma",
-                "Otomatik başlatma ayarı başarıyla güncellendi."
+                "Otomatik başlatma ayarı güncellendi."
             )
 
         except Exception as error:
@@ -432,7 +452,7 @@ class ErogluZil:
                 "Ayar hatası",
                 str(error)
             )
-            
+
     def change_volume(self, value):
         volume = int(float(value))
         self.settings["volume"] = volume
@@ -468,7 +488,9 @@ class ErogluZil:
                     if target <= now:
                         target += timedelta(days=1)
 
-                    upcoming.append((target, bell["name"]))
+                    upcoming.append(
+                        (target, bell["name"])
+                    )
 
                 except (ValueError, TypeError):
                     continue
@@ -633,7 +655,10 @@ class ErogluZil:
                 try:
                     music_var.set(copy_music(path))
                 except Exception as error:
-                    messagebox.showerror("Müzik hatası", str(error))
+                    messagebox.showerror(
+                        "Müzik hatası",
+                        str(error)
+                    )
 
         tk.Button(
             music_frame,
@@ -692,7 +717,7 @@ class ErogluZil:
             padx=30,
             pady=10
         ).pack(pady=20)
-    
+
     # ------------------------------------------
     # MÜZİK ÇALMA SİSTEMİ
     # ------------------------------------------
@@ -701,7 +726,7 @@ class ErogluZil:
         if not self.audio.available:
             messagebox.showerror(
                 "Ses sistemi",
-                "Ses sistemi başlatılamadı. Ses dosyası çalınamıyor."
+                "Ses sistemi başlatılamadı."
             )
             return
 
@@ -757,10 +782,8 @@ class ErogluZil:
 
         listing = tk.Listbox(
             window,
-            bg=WHITE,
-            fg=BG,
             font=("Segoe UI", 10),
-            height=12
+            height=13
         )
         listing.pack(
             fill="both",
@@ -770,15 +793,12 @@ class ErogluZil:
         )
 
         def refresh():
-            listing.delete(0, "end")
-
+            listing.delete(0, tk.END)
             MUSIC_DIR.mkdir(parents=True, exist_ok=True)
 
-            for path in sorted(MUSIC_DIR.iterdir()):
-                if path.is_file() and path.suffix.lower() in {
-                    ".mp3", ".wav", ".ogg"
-                }:
-                    listing.insert("end", path.name)
+            for file in sorted(MUSIC_DIR.iterdir()):
+                if file.is_file():
+                    listing.insert(tk.END, file.name)
 
         def add_music():
             path = filedialog.askopenfilename(
@@ -794,84 +814,75 @@ class ErogluZil:
                     refresh()
                 except Exception as error:
                     messagebox.showerror(
-                        "Müzik ekleme hatası",
+                        "Müzik hatası",
                         str(error)
                     )
 
-        def play_music():
+        def play_selected():
             selection = listing.curselection()
 
             if not selection:
-                messagebox.showwarning(
-                    "Seçim",
-                    "Önce bir müzik seç."
-                )
                 return
 
-            path = MUSIC_DIR / listing.get(selection[0])
-            self.play_file(str(path))
+            name = listing.get(selection[0])
+            self.play_file(str(MUSIC_DIR / name))
 
-        def remove_music():
+        def remove_selected():
             selection = listing.curselection()
 
             if not selection:
-                messagebox.showwarning(
-                    "Seçim",
-                    "Önce silmek istediğin müziği seç."
-                )
                 return
 
             name = listing.get(selection[0])
 
-            answer = messagebox.askyesno(
+            confirm = messagebox.askyesno(
                 "Müziği sil",
-                f"{name} dosyası silinsin mi?"
+                f"{name} dosyasını silmek istiyor musun?"
             )
 
-            if not answer:
+            if not confirm:
                 return
 
-            try:
-                self.stop_audio()
-
-                if delete_music(name, self.settings):
-                    self.save_all()
-                    refresh()
-                else:
-                    messagebox.showwarning(
-                        "Bulunamadı",
-                        "Müzik dosyası bulunamadı."
-                    )
-
-            except Exception as error:
+            if delete_music(name, self.settings):
+                refresh()
+                self.refresh_table()
+            else:
                 messagebox.showerror(
                     "Silme hatası",
-                    str(error)
+                    "Müzik dosyası silinemedi."
                 )
 
         buttons = tk.Frame(window, bg=BG)
         buttons.pack(pady=10)
 
-        for label, command in [
-            ("MÜZİK EKLE", add_music),
-            ("DİNLE", play_music),
-            ("SİL", remove_music)
-        ]:
-            tk.Button(
-                buttons,
-                text=label,
-                command=command,
-                bg=TURQUOISE,
-                fg=WHITE,
-                relief="flat",
-                padx=15,
-                pady=8
-            ).pack(side="left", padx=5)
+        tk.Button(
+            buttons,
+            text="MÜZİK EKLE",
+            command=add_music,
+            bg=TURQUOISE,
+            fg=WHITE
+        ).pack(side="left", padx=5)
+
+        tk.Button(
+            buttons,
+            text="SEÇİLİYİ ÇAL",
+            command=play_selected,
+            bg=TURQUOISE,
+            fg=WHITE
+        ).pack(side="left", padx=5)
+
+        tk.Button(
+            buttons,
+            text="SEÇİLİYİ SİL",
+            command=remove_selected,
+            bg="#A83232",
+            fg=WHITE
+        ).pack(side="left", padx=5)
 
         refresh()
-
+        
     # ------------------------------------------
-    # İSTİKLAL MARŞI
+    # ÖZEL ETKİNLİK: İSTİKLAL MARŞI
     # ------------------------------------------
 
     def special_event(self):
@@ -879,21 +890,30 @@ class ErogluZil:
 
         window = tk.Toplevel(self.root)
         window.title("İstiklal Marşı Ayarları")
-        window.geometry("430x340")
+        window.geometry("460x350")
         window.configure(bg=BG)
+        window.resizable(False, False)
         window.transient(self.root)
         window.grab_set()
 
-        enabled = tk.BooleanVar(value=event["enabled"])
-        time_var = tk.StringVar(value=event["time"])
-        music_var = tk.StringVar(value=event["music"])
+        enabled = tk.BooleanVar(
+            value=event.get("enabled", False)
+        )
+
+        time_var = tk.StringVar(
+            value=event.get("time", "08:30")
+        )
+
+        music_var = tk.StringVar(
+            value=event.get("music", "")
+        )
 
         tk.Label(
             window,
-            text="İSTİKLAL MARŞI",
+            text="İSTİKLAL MARŞI AYARLARI",
             bg=BG,
             fg=WHITE,
-            font=("Segoe UI", 17, "bold")
+            font=("Segoe UI", 16, "bold")
         ).pack(pady=15)
 
         tk.Checkbutton(
@@ -914,20 +934,30 @@ class ErogluZil:
 
         tk.Entry(
             window,
-            textvariable=time_var
+            textvariable=time_var,
+            font=("Segoe UI", 12),
+            justify="center"
         ).pack(pady=5)
 
         tk.Label(
             window,
-            textvariable=music_var,
+            text="Müzik dosyası",
             bg=BG,
-            fg=WHITE,
-            wraplength=350
-        ).pack(pady=5)
+            fg=LIGHT
+        ).pack(pady=(10, 3))
+
+        music_frame = tk.Frame(window, bg=BG)
+        music_frame.pack()
+
+        tk.Entry(
+            music_frame,
+            textvariable=music_var,
+            width=35
+        ).pack(side="left")
 
         def choose():
             path = filedialog.askopenfilename(
-                title="İstiklal Marşı ses dosyası",
+                title="İstiklal Marşı dosyasını seç",
                 filetypes=[
                     ("Ses dosyaları", "*.mp3 *.wav *.ogg")
                 ]
@@ -943,12 +973,12 @@ class ErogluZil:
                     )
 
         tk.Button(
-            window,
-            text="MÜZİK SEÇ",
+            music_frame,
+            text="SEÇ",
             command=choose,
             bg=TURQUOISE,
             fg=WHITE
-        ).pack(pady=8)
+        ).pack(side="left", padx=5)
 
         def save_event():
             try:
@@ -984,8 +1014,10 @@ class ErogluZil:
             text="KAYDET",
             command=save_event,
             bg=TURQUOISE,
-            fg=WHITE
-        ).pack(pady=10)
+            fg=WHITE,
+            padx=30,
+            pady=8
+        ).pack(pady=20)
 
     # ------------------------------------------
     # OTOMATİK ZİL ZAMANLAYICISI
@@ -1010,7 +1042,6 @@ class ErogluZil:
                     and bell.get("time") == time_key
                     and key not in self.last_played
                 ):
-                    # Aynı zil aynı gün yalnızca bir kez tetiklenir.
                     self.last_played.add(key)
 
                     if bell.get("music"):
@@ -1042,12 +1073,14 @@ class ErogluZil:
             self.refresh_table()
             self.update_status()
             self.update_next_bell()
+            return True
 
         except Exception as error:
             messagebox.showerror(
                 "Kaydetme hatası",
                 str(error)
             )
+            return False
 
     # ------------------------------------------
     # PROGRAMDAN TAMAMEN ÇIKIŞ
@@ -1074,6 +1107,5 @@ class ErogluZil:
 if __name__ == "__main__":
     root = tk.Tk()
     app = ErogluZil(root)
-
     root.mainloop()
         
