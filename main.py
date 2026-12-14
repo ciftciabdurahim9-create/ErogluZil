@@ -407,34 +407,32 @@ class ErogluZil:
             )
 
     
-    def toggle_autostart(self):
-    enabled = self.autostart_var.get()
+            enabled = self.autostart_var.get()
 
-    try:
-        success = set_autostart(enabled)
+        try:
+            success = set_autostart(enabled)
 
-        if not success:
-            raise RuntimeError(
-                "Windows otomatik başlatma ayarı uygulanamadı."
+            if not success:
+                raise RuntimeError(
+                    "Windows otomatik başlatma ayarı uygulanamadı."
+                )
+
+            self.settings["autostart"] = enabled
+            save_settings(self.settings)
+
+            messagebox.showinfo(
+                "Otomatik Başlatma",
+                "Otomatik başlatma ayarı başarıyla güncellendi."
             )
 
-        self.settings["autostart"] = enabled
-        save_settings(self.settings)
+        except Exception as error:
+            self.autostart_var.set(not enabled)
 
-        messagebox.showinfo(
-            "Otomatik Başlatma",
-            "Otomatik başlatma ayarı başarıyla güncellendi."
-        )
-
-    except Exception as error:
-        self.autostart_var.set(not enabled)
-
-        messagebox.showerror(
-            "Ayar hatası",
-            str(error)
-        )
+            messagebox.showerror(
+                "Ayar hatası",
+                str(error)
+            )
             
-
     def change_volume(self, value):
         volume = int(float(value))
         self.settings["volume"] = volume
